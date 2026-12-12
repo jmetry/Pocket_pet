@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pocket pet</title>
+<meta name="claude:search" content="A Tamagotchi-style virtual pet game. Hatch an egg, then feed, play with, clean up after and medicate a pixel pet on a retro LCD screen. Stats decay in real time, even while you are away, and the pet can die if neglected.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap">
+<style>
+:root{--bg:#b7c79b;--text:#2b3622;--panel:#a7b88b;--track:#8fa275;--bar:#2b3622;--btn:#2b3622;--btnd:#141b0f;--btnt:#b7c79b;--pet:#2b3622;--bgs:#8d9f74;color-scheme:light}
+
+
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+[hidden]{display:none!important}
+.view{position:fixed;inset:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}
+.stage{position:absolute;inset:0;margin:0 auto;width:100%;max-width:520px;display:flex;flex-direction:column;gap:12px;padding:16px}
+body{transition:background .6s}
+body.asleep{background:var(--bgs)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;height:100dvh;overflow:hidden;overscroll-behavior:none}
+.pet{flex:1;min-height:0}
+canvas{display:block;width:100%;height:100%;object-fit:contain;image-rendering:pixelated}
+.status{text-align:center;font:11px/1.9 "Press Start 2P",ui-monospace,monospace;min-height:44px}
+.pad{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
+.pad button:nth-child(-n+3){grid-column:span 2}
+.pad button:nth-child(n+4){grid-column:span 3}
+.pad button{min-height:52px;border:0;border-bottom:4px solid var(--btnd);border-radius:22px;background:var(--btn);color:var(--btnt);font:600 14px system-ui,sans-serif;cursor:pointer}
+.pad button:active{transform:translateY(2px);border-bottom-width:2px}
+button:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+.meters{background:var(--panel);border-radius:14px;padding:12px 16px;display:grid;grid-template-columns:1fr 1fr;gap:10px 16px}
+.m{display:grid;gap:4px;font-size:12px}
+.track{height:10px;border-radius:5px;background:var(--track);overflow:hidden}
+.fill{height:100%;width:0;background:var(--bar);transition:width .4s}
+.row{display:flex;gap:10px}
+.wide{min-height:48px;border:0;border-bottom:4px solid var(--btnd);border-radius:24px;background:var(--btn);color:var(--btnt);font:600 14px system-ui,sans-serif;cursor:pointer}
+.modes{display:flex;border:2px solid var(--text);border-radius:10px;overflow:hidden}
+.modes button{flex:1;min-height:40px;border:0;background:transparent;color:var(--text);font:600 13px system-ui,sans-serif;cursor:pointer}
+.modes button[aria-pressed="true"]{background:var(--text);color:var(--bg)}
+.row button{flex:1;min-height:44px;border-radius:10px;border:1px solid var(--track);background:var(--panel);color:var(--text);font:inherit;font-size:13px;cursor:pointer}
+p{max-width:340px;margin:0;font-size:14px;opacity:.8}
+</style>
+</head>
+<body>
+<div class="view"><div class="stage" id="stage">
+<div class="status" id="strip" role="status" aria-live="polite"></div>
+<div class="pet"><canvas id="lcd" width="32" height="24" aria-label="Your pet"></canvas></div>
+
+<div class="meters">
+  <div class="m"><span>Fullness</span><div class="track"><div class="fill" id="b-full"></div></div></div>
+  <div class="m"><span>Happiness</span><div class="track"><div class="fill" id="b-joy"></div></div></div>
+  <div class="m"><span>Energy</span><div class="track"><div class="fill" id="b-nrg"></div></div></div>
+  <div class="m"><span>Health</span><div class="track"><div class="fill" id="b-hp"></div></div></div>
+</div>
+
+<button id="together" class="wide" hidden>Play together</button>
+<div class="pad">
+  <button data-a="feed">Feed</button>
+  <button data-a="play">Play</button>
+  <button data-a="clean">Clean</button>
+  <button data-a="med">Medicine</button>
+  <button data-a="lights">Lights</button>
+</div>
+
+<div class="modes" role="group" aria-label="Game mode">
+  <button data-m="casual">Casual</button>
+  <button data-m="fast">Fast</button>
+  <button data-m="sim">Sim</button>
+</div>
+<p id="modeNote" style="text-align:center;max-width:none;font-size:12px;margin-top:-4px"></p>
+
+<div class="row">
+  <button id="reset">New pet</button>
+  <button id="fs">Full screen</button>
+</div>
+</div></div>
+
+<script>
+const KEY='pocketpet.v1';
+let INK='#1f6f5f';
+const EGG=["...####...","..######..",".########.",".########.","##########","##########","##########","##########",".########.",".########.","..######..","...####..."];
+const CRACK=["..........","..........","..........","..........","....#.....",".....#.#..","....#.#...",".....#....","..........","..........","..........",".........."];
+const BODY=["....####....","..########..",".##########.",".##########.","############","############","############","############",".##########.",".##########.","..########.."];
+const FEET1="..##....##..",FEET2="...##..##...";
+// Game modes. tick: ms per pet minute. rate: how fast stats drop.
+// poop/sick: chance per minute. ev1/ev2: minutes until it morphs / grows up.
+// neg: minutes in a bad state before it dies.
+const MODES={
+ casual:{tick:60000,rate:1,poop:.006,sick:.004,ev1:720,ev2:4320,neg:1080,note:'Relaxed. Checking in a few times a day is plenty.'},
+ fast:{tick:2000,rate:1,poop:.006,sick:.004,ev1:720,ev2:4320,neg:1080,note:'30x speed. A whole life in an afternoon.'},
+ sim:{tick:60000,rate:2.5,poop:.02,sick:.012,ev1:240,ev2:1440,neg:360,note:'Strict, like the original. Needs care every few hours.'}
+};
+const M=()=>MODES[S.mode]||MODES.casual;
+const MAX_CATCHUP=4320; // time away beyond 3 days is forgiven
+const TIERS=['Scruffy ','','Royal '];
+const CROWN=["#.#.#","#####","#####"];
+const TUFT=["#.#.#",".###."];
+const FORMS=[
+ {name:'Blobby',body:BODY,feet:[FEET1,FEET2]},
+ {name:'Kitty',body:["##........##","###......###","############","############","############","############","############","############",".##########.",".##########.","..########.."],feet:[FEET1,FEET2]},
+ {name:'Bunny',body:["..##....##..","..##....##..","..##....##..",".##########.","############","############","############","############",".##########.",".##########.","..########.."],feet:[FEET1,FEET2]},
+ {name:'Ghosty',body:["....####....","..########..",".##########.","############","############","############","############","############","############","############","############"],feet:["##.##.##.##.",".##.##.##.##"]},
+ {name:'Zorp',body:["...#....#...","....#..#....","..########..",".##########.","############","############","############","############",".##########.",".##########.","..########.."],feet:[FEET1,FEET2]}
+];
+const POOP=[".#...","..#..",".###.","#####","#####"];
+const POOPPOS=[[25,17],[2,17],[25,10],[2,10]];
+const HEART=[".#.#.","#####","#####",".###.","..#.."];
+const PLUS=[".#.","###",".#."];
+const BANG=["#","#","#",".","#"];
+const ZZ=["###",".#.","###"];
+const XEYE=["#.#",".#.","#.#"];
+const CROSS=["..#..","..#..","#####","..#..","..#.."];
+
+const $=id=>document.getElementById(id);
+const cv=$('lcd'),c=cv.getContext('2d');
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const clamp=v=>Math.max(0,Math.min(100,v));
+const fresh=()=>({born:Date.now(),last:Date.now(),hatched:false,form:0,adult:0,tier:1,ok:0,evolveAt:0,full:70,joy:70,nrg:80,poop:0,sick:false,sleep:false,neglect:0,alive:true,mode:'casual',age:0,cause:''});
+function load(){try{const r=localStorage.getItem(KEY);if(r){const o=Object.assign(fresh(),JSON.parse(r));if(o.fast)o.mode='fast';return o}}catch(e){}return fresh()}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+let S=load(),frame=0,toast='',toastUntil=0,confirmReset=false,room=null,others=[],togetherUntil=0,hiSeen={},hiCount=0,nextBonus=0,sentKey='';
+
+const tickMs=()=>M().tick;
+
+// One "pet minute" of life
+function step(){
+  if(!S.alive)return;
+  S.age++;
+  if(!S.form&&S.age>=M().ev1){S.form=1+Math.floor(Math.random()*4);S.evolveAt=Date.now();say('Evolving!')}
+  if(S.form&&!S.adult&&S.age>=M().ev2){
+    const r=S.ok/S.age;
+    S.adult=1;S.tier=r>=.75?2:r>=.4?1:0;S.evolveAt=Date.now();
+    say(S.tier===2?'Grew up: Royal!':S.tier?'Grew up!':'Grew up: Scruffy');
+  }
+  S.full=clamp(S.full-(S.sleep?.07:.14)*M().rate);
+  S.joy=clamp(S.joy-(S.sick?.25:.1)*M().rate);
+  S.nrg=clamp(S.nrg+(S.sleep?.25:-.1*M().rate));
+  if(S.sleep&&S.nrg>=100)S.sleep=false;
+  if(!S.sleep&&S.nrg<=5)S.sleep=true; // passes out when exhausted
+  if(!S.sleep&&S.poop<4&&Math.random()<M().poop)S.poop++;
+  if(!S.sick&&(S.poop>=2||S.full<15)&&Math.random()<M().sick)S.sick=true;
+  if(S.full>=40&&S.joy>=40&&!S.sick&&S.poop<2)S.ok++;
+  const bad=S.full<10||S.sick||S.poop>=3||S.joy<10;
+  S.neglect=bad?S.neglect+1:Math.max(0,S.neglect-2);
+  if(S.neglect>=M().neg){
+    S.alive=false;S.sleep=false;
+    S.cause=S.full<10?'Starved':S.sick?'Too sick':S.poop>=3?'Too messy':'Lonely';
+  }
+}
+function catchUp(){
+  if(!S.hatched){S.last=Date.now();return}
+  const n=Math.floor((Date.now()-S.last)/tickMs());
+  if(n<1)return;
+  S.last=n>MAX_CATCHUP?Date.now():S.last+n*tickMs();
+  for(let i=0;i<Math.min(n,MAX_CATCHUP)&&S.alive;i++)step();
+  save();
+}
+function say(t){toast=t;toastUntil=Date.now()+2200}
+
+function act(a){
+  catchUp();
+  if(!S.alive)return say('Your pet has died');
+  if(!S.hatched)return say('Still an egg');
+  if(a==='lights'){
+    if(S.sleep){S.sleep=false;say('Lights on')}
+    else if(S.nrg>85)say('Not tired yet');
+    else{S.sleep=true;say('Lights off')}
+  }
+  else if(S.sleep)say('Asleep. Lights on first');
+  else if(a==='feed'){
+    if(S.full>=95)say('Not hungry');
+    else{S.full=clamp(S.full+30);say('Yum!')}
+  }
+  else if(a==='play'){
+    if(S.nrg<15)say('Too tired');
+    else{S.joy=clamp(S.joy+25);S.nrg=clamp(S.nrg-12);S.full=clamp(S.full-5);say('Wheee!')}
+  }
+  else if(a==='clean'){
+    if(!S.poop)say('Already clean');
+    else{S.poop=0;S.joy=clamp(S.joy+3);say('Squeaky clean')}
+  }
+  else if(a==='med'){
+    if(!S.sick)say('Not sick');
+    else{S.sick=false;S.joy=clamp(S.joy-5);say('Feeling better')}
+  }
+  save();draw();ui();
+}
+
+function R(x,y,w,h,col){if(col===null)c.clearRect(x,y,w,h);else{c.fillStyle=col;c.fillRect(x,y,w,h)}}
+function spr(rows,x,y,col){c.fillStyle=col;rows.forEach((r,j)=>{for(let i=0;i<r.length;i++)if(r[i]==='#')col===null?c.clearRect(x+i,y+j,1,1):c.fillRect(x+i,y+j,1,1)})}
+
+// Draws my pet, plus a friend's pet beside it when someone else has the page open.
+// The friend is drawn by swapping S for their stats and shifting the canvas over.
+function draw(){
+  const f=friend(),w=f?64:32;
+  if(cv.width!==w)cv.width=w;
+  c.clearRect(0,0,w,24);
+  if(f){const mine=S;S=f;c.save();c.translate(32,0);drawPet();c.restore();S=mine}
+  drawPet();
+  if(f&&S.alive&&f.alive&&Date.now()<togetherUntil){
+    spr(HEART,frame?29:30,frame?3:5,INK);spr(PLUS,frame?27:34,frame?9:8,INK);
+  }
+}
+function drawPet(){
+  const asleep=S.sleep&&S.alive,bg=null;
+  INK=getComputedStyle(document.documentElement).getPropertyValue('--pet').trim()||INK;
+  c.clearRect(0,0,32,24);
+  document.body.classList.toggle('asleep',asleep);
+  const move=!reduce&&frame;
+  if(!S.hatched){
+    const ox=move?1:0;
+    spr(EGG,11+ox,6,INK);
+    if(Date.now()-S.born>5000)spr(CRACK,11+ox,6,bg);
+    return;
+  }
+  const x=10,y=6+((move&&S.alive&&!asleep)?1:0);
+  let f=FORMS[S.form]||FORMS[0];
+  const evolving=!reduce&&S.form&&S.alive&&Date.now()-S.evolveAt<3000&&frame;
+  if(evolving&&!S.adult)f=FORMS[0];
+  spr([...f.body,f.feet[move&&S.alive?1:0]],x,y,INK);
+  if(S.adult&&S.alive&&!evolving){
+    if(S.tier>0){R(x+1,y+6,1,1,null);R(x+10,y+6,1,1,null)}
+    if(S.tier===2){spr(CROWN,x+4,y-3,INK);spr(PLUS,frame?7:22,frame?9:12,INK)}
+    if(S.tier===0){spr(TUFT,x+4,y-2,INK);R(frame?8:23,frame?9:8,1,1,INK);R(frame?9:22,frame?15:14,1,1,INK)}
+  }
+  if(!S.alive){
+    spr(XEYE,x+2,y+3,bg);spr(XEYE,x+7,y+3,bg);R(x+4,y+8,4,1,bg);
+    spr(CROSS,14,0,INK);
+  }else if(asleep){
+    R(x+2,y+5,3,1,bg);R(x+7,y+5,3,1,bg);R(x+5,y+8,2,1,bg);
+    spr(ZZ,24,5,INK);if(move)spr(ZZ,27,1,INK);
+  }else{
+    R(x+2,y+4,2,2,bg);R(x+8,y+4,2,2,bg);
+    const m=(S.joy+S.full)/2;
+    if(S.sick||m<35)spr([".##.","#..#"],x+4,y+8,bg);
+    else if(m>60)spr(["#..#",".##."],x+4,y+8,bg);
+    else R(x+4,y+8,4,1,bg);
+    if(S.sick)spr(PLUS,3,3,INK);
+    if(S.full<30)spr(BANG,28,3,INK);
+    else if(S.joy>80&&!S.sick)spr(HEART,24,3,INK);
+  }
+  for(let i=0;i<S.poop;i++)spr(POOP,POOPPOS[i][0],POOPPOS[i][1],INK);
+}
+
+function status(){
+  if(!S.hatched)return'Egg...';
+  if(!S.alive)return'Passed away';
+  if(S.sick)return'Sick';
+  if(S.sleep)return'Sleeping';
+  if(S.poop)return'Needs cleaning';
+  if(S.full<30)return'Hungry';
+  if(S.nrg<20)return'Sleepy';
+  if(S.joy<30)return'Bored';
+  return'Happy';
+}
+function ui(){
+  const d=Math.floor(S.age/1440),h=Math.floor(S.age%1440/60),m=S.age%60;
+  const ageTxt=d?d+'d '+h+'h':h?h+'h '+m+'m':m+'m';
+  const line1=Date.now()<toastUntil?toast:status();
+  const line2=S.alive?(S.adult?TIERS[S.tier]:'')+FORMS[S.form||0].name+', age '+ageTxt:S.cause;
+  $('strip').innerHTML=line1+'<br>'+line2;
+  $('b-full').style.width=S.full+'%';
+  $('b-joy').style.width=S.joy+'%';
+  $('b-nrg').style.width=S.nrg+'%';
+  $('b-hp').style.width=clamp(100-S.neglect/M().neg*100)+'%';
+  document.querySelectorAll('.modes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===S.mode));
+  $('modeNote').textContent=M().note+(friend()?' A friend is here.':'');
+  $('together').hidden=!friend();
+  $('reset').textContent=confirmReset?'Tap to confirm':'New pet';
+}
+
+document.querySelector('.pad').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(b)act(b.dataset.a);
+});
+document.querySelector('.modes').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  catchUp();S.mode=b.dataset.m;S.last=Date.now();save();ui();
+});
+$('reset').onclick=()=>{
+  if(S.alive&&S.hatched&&!confirmReset){confirmReset=true;ui();setTimeout(()=>{confirmReset=false;ui()},3000);return}
+  confirmReset=false;const md=S.mode;S=fresh();S.mode=md;save();draw();ui();
+};
+
+function loop(){
+  frame^=1;
+  if(!S.hatched&&Date.now()-S.born>8000){S.hatched=true;S.last=Date.now();say('It hatched!');save()}
+  catchUp();share();draw();ui();
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)loop()});
+// Browser full screen (not available on iPhone Safari: use Add to Home Screen there)
+const fs=$('fs'),root=document.documentElement;
+if(!root.requestFullscreen)fs.hidden=true;
+fs.onclick=()=>{
+  if(document.fullscreenElement)document.exitFullscreen();
+  else root.requestFullscreen().catch(()=>say('Full screen blocked here'));
+};
+document.addEventListener('fullscreenchange',()=>{
+  fs.textContent=document.fullscreenElement?'Exit full screen':'Full screen';
+});
+
+// ---- Live friends (room presence). Everything here is optional: alone, the page works as before.
+const num=(v,lo,hi,d)=>{v=+v;return Number.isFinite(v)?Math.max(lo,Math.min(hi,v)):d};
+function friend(){
+  const p=others.find(p=>p.presence&&p.presence.pet&&typeof p.presence.pet==='object');
+  if(!p)return null;
+  const d=p.presence.pet;
+  return {hatched:!!d.h,form:num(d.f,0,4,0)|0,adult:d.a?1:0,tier:num(d.t,0,2,1)|0,alive:!!d.k,sleep:!!d.z,sick:!!d.s,joy:num(d.j,0,100,50),full:num(d.u,0,100,50),poop:num(d.p,0,4,0)|0,evolveAt:0,born:0};
+}
+function share(){
+  if(!room)return;
+  const pet={h:S.hatched?1:0,f:S.form,a:S.adult,t:S.tier,k:S.alive?1:0,z:S.sleep?1:0,s:S.sick?1:0,j:Math.round(S.joy),u:Math.round(S.full),p:S.poop};
+  const key=JSON.stringify(pet);
+  if(key===sentKey)return;
+  sentKey=key;
+  room.presence({pet}).catch(()=>{});
+}
+$('together').onclick=()=>{
+  if(!room)return;
+  catchUp();
+  if(!S.alive||!S.hatched)return say('Not right now');
+  if(S.sleep)return say('Asleep. Lights on first');
+  hiCount++;
+  room.presence({hi:hiCount}).catch(()=>{});
+  togetherUntil=Date.now()+3500;
+  say('Playing together!');
+  if(Date.now()>nextBonus){S.joy=clamp(S.joy+10);nextBonus=Date.now()+60000}
+  save();draw();ui();
+};
+(async()=>{
+  try{
+    if(typeof claude==='undefined')return;
+    const r=await claude.use('room');
+    if(!r)return;
+    room=r;
+    r.onPeers(ch=>{
+      others=ch.peers.filter(p=>!p.isMe&&p.kind==='viewer').sort((a,b)=>a.peer<b.peer?-1:1);
+      for(const p of others){
+        const n=p.presence&&p.presence.hi;
+        if(!(p.peer in hiSeen))hiSeen[p.peer]=typeof n==='number'?n:0;
+        else if(typeof n==='number'&&n!==hiSeen[p.peer]){
+          hiSeen[p.peer]=n;togetherUntil=Date.now()+3500;say('Your friend says hi!');
+          if(S.alive&&S.hatched&&!S.sleep&&Date.now()>nextBonus){S.joy=clamp(S.joy+5);nextBonus=Date.now()+60000;save()}
+        }
+      }
+      share();draw();ui();
+    });
+    share();
+  }catch(e){}
+})();
+
+loop();setInterval(loop,600);
+</script>
+</body>
+</html>
